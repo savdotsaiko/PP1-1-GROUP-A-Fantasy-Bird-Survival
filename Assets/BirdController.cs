@@ -2,69 +2,69 @@ using UnityEngine;
 
 public class BirdController : MonoBehaviour
 {
-    public float flapStrength = 5f;
-    public float forwardSpeed = 3f;
-    public float turnSpeed = 60f;
-    public float diveForce = 10f;
-    public float glideGravityScale = 0.3f;
-
+    public float flapUpForce = 8f;     // vertical lift from a flap
+    public float flapForwardForce = 5f; // extra forward thrust
+    public float liftForce = 4f;        // gentle lift when gliding
+    public float turnSpeed = 60f;    // degrees per second
+    public float bankAngle = 30f;
     private Rigidbody rb;
-    private float baseGravity;
-
+    bool flapQueued = false;
     void Start()
     {
         rb = GetComponent<Rigidbody>();
-        baseGravity = Physics.gravity.y;
+        rb.useGravity = true;
+        rb.drag = 0.5f;
     }
-
     void Update()
     {
-        HandleInput();
+        if (Input.GetKeyDown(KeyCode.Space))
+            flapQueued = true;
     }
 
-    void HandleInput()
+    void FixedUpdate()
     {
-        // Flap upward
-        if (Input.GetKeyDown(KeyCode.Space))
+        // Always add gentle lift for gliding
+        rb.AddForce(Vector3.up * liftForce, ForceMode.Acceleration);
+
+        // Forward input (holding W)
+        float forwardInput = Input.GetAxis("Vertical");
+        if (forwardInput > 0f)
+            rb.AddForce(transform.forward * 10f, ForceMode.Acceleration);
+        else if (forwardInput == 0f)
+            rb.AddForce(transform.forward * 2f, ForceMode.Acceleration);
+
+        if (flapQueued)
         {
-            rb.velocity = new Vector3(rb.velocity.x, 0f, rb.velocity.z); // reset vertical
-            rb.AddForce(Vector3.up * flapStrength, ForceMode.VelocityChange);
-            rb.AddForce(transform.forward * 1.5f, ForceMode.VelocityChange); // slight forward kick
+            rb.AddForce(Vector3.up * flapUpForce + transform.forward * flapForwardForce, ForceMode.Impulse);
+            flapQueued = false;
         }
 
-        // Smooth forward motion
-        rb.AddForce(transform.forward * forwardSpeed * Time.deltaTime, ForceMode.Acceleration);
+        // --- Turning logic ---
+        float horizontalInput = Input.GetAxis("Horizontal");
 
-        // Turn left/right
-        float turn = Input.GetAxis("Horizontal") * turnSpeed * Time.deltaTime;
-        transform.Rotate(0, turn, 0);
+        // 1. Smooth yaw rotation (limited turn speed)
+        if (Mathf.Abs(horizontalInput) > 0.01f)
+        {
+            float yawDelta = horizontalInput * turnSpeed * Time.fixedDeltaTime;
+            Quaternion yawRotation = Quaternion.Euler(0f, yawDelta, 0f);
+            rb.MoveRotation(rb.rotation * yawRotation);
+        }
 
-        // Pitch control (W/S)
-        float pitch = 0;
-        if (Input.GetKeyDown(KeyCode.W))
-        {
-            forwardSpeed *= 1.5f;
-        }
-        if (Input.GetKeyUp(KeyCode.W))
-        {
-            forwardSpeed = 1000f;
-            pitch = 0;
-        }
-        if (Input.GetKey(KeyCode.W))
-        {
-            pitch = 0.3f;
-        }
-        else if (Input.GetKey(KeyCode.S))
-        {
-            pitch = -1;
-        }
-        transform.Rotate(pitch * turnSpeed * 0.5f * Time.deltaTime, 0, 0);
+        // 2. Banking (visual roll)
+        float targetBank = -horizontalInput * bankAngle;
+        Vector3 euler = rb.rotation.eulerAngles;
+        float newZ = Mathf.LerpAngle(euler.z, targetBank, Time.fixedDeltaTime * 3f);
+        Quaternion finalRot = Quaternion.Euler(euler.x, euler.y, newZ);
+        rb.MoveRotation(finalRot);
 
-        // Dive (Shift)
-        if (Input.GetKey(KeyCode.LeftShift))
-        {
-            rb.AddForce(transform.forward * diveForce, ForceMode.Acceleration);
-            rb.AddForce(Vector3.down * diveForce * 0.5f, ForceMode.Acceleration);
-        }
+        // 3. Rotate velocity gradually toward forward
+        Vector3 currentVel = rb.velocity;
+        float vertical = currentVel.y;
+        float speed = new Vector3(currentVel.x, 0f, currentVel.z).magnitude;
+
+        Vector3 desiredVel = rb.transform.forward * speed;
+        Vector3 newVel = Vector3.Lerp(new Vector3(currentVel.x, 0f, currentVel.z), desiredVel, Time.fixedDeltaTime * 2f);
+        rb.velocity = new Vector3(newVel.x, vertical, newVel.z);
+
     }
 }
